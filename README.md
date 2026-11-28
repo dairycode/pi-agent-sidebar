@@ -8,7 +8,7 @@ Source: <https://github.com/dairycode/pi-agent-sidebar>
 
 ## Preview
 
-![Pi Agent Sidebar running in the VS Code auxiliary sidebar](https://origin.picgo.net/2026/08/30/snapshot65fc55d47c1fd643.png)
+![Pi Agent Sidebar running in the VS Code auxiliary sidebar](https://origin.picgo.net/2026/11/28/v1.1.0894d897390d53a03.png)
 
 ## Features
 

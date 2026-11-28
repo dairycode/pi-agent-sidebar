@@ -1,5 +1,6 @@
 import {
 	expandComposerReferenceRemovalRange,
+	findComposerReferenceMarker,
 	insertComposerReferenceMarker,
 } from "../../shared/composerReferences.js";
 import {
@@ -174,6 +175,28 @@ export function reconcileComposerEdit(
 	}
 
 	return { references: kept, removed };
+}
+
+/**
+ * Locates each reference's marker in an already-populated text, instead of
+ * inserting one. Used by fork restore, where the serialized markers came back
+ * inside the prompt; references whose marker is gone from the text are
+ * dropped. Repeated markers are matched left to right.
+ */
+export function attachReferenceSpans(
+	text: string,
+	references: readonly ComposerReference[],
+): ManagedComposerReference[] {
+	const restored: ManagedComposerReference[] = [];
+	const nextSearchFrom = new Map<string, number>();
+	for (const reference of references) {
+		const from = nextSearchFrom.get(reference.marker) ?? 0;
+		const start = findComposerReferenceMarker(text, reference.marker, from);
+		if (start < 0) continue;
+		nextSearchFrom.set(reference.marker, start + reference.marker.length);
+		restored.push({ ...reference, start, end: start + reference.marker.length });
+	}
+	return restored;
 }
 
 export function insertManagedReference(

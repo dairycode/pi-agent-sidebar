@@ -444,6 +444,7 @@ const VALID_PAYLOADS = {
 	abort: ["actionId"],
 	newSession: ["actionId"],
 	cloneSession: ["actionId"],
+	shareSession: ["actionId"],
 	listForkCandidates: ["actionId"],
 	forkSession: ["actionId", "entryId"],
 	switchSession: ["actionId", "path"],

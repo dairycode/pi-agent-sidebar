@@ -39,7 +39,7 @@ export function parseWebviewMessage(
 		const sources = boundedStringArray(message.sources, MAX_RESOLVE_MEDIA_SOURCES, MAX_PATH_LENGTH);
 		return requestId === undefined || !sources || sources.length === 0 ? undefined : { type, requestId, sources };
 	}
-	if (["abort", "newSession", "cloneSession", "listForkCandidates", "compact", "restart"].includes(type)) {
+	if (["abort", "newSession", "cloneSession", "shareSession", "listForkCandidates", "compact", "restart"].includes(type)) {
 		const actionId = boundedString(message.actionId, MAX_ACTION_ID_LENGTH);
 		return actionId ? ({ type, actionId } as WebviewToHostMessage) : undefined;
 	}

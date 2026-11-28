@@ -30,6 +30,13 @@ async function loadStore() {
 							export class Selection {
 								constructor(start, end) { this.start = start; this.end = end; }
 							}
+							export class Uri {
+								constructor(value) { this.value = value; }
+								static parse(value) { return new Uri(value); }
+								get scheme() { return "file"; }
+								get fsPath() { return this.value; }
+								toString() { return this.value; }
+							}
 							export const TextEditorRevealType = { InCenterIfOutsideViewport: 0 };
 							export const languages = {
 								getDiagnostics: (uri) => state().diagnostics.get(uri.toString()) ?? [],
@@ -319,6 +326,67 @@ test("registerResources enforces the shared count limit and remove is revision-s
 		assert.equal(store.remove(first.id, first.revision + 1), false);
 		assert.equal(store.remove(first.id, first.revision), true);
 		assert.equal(store.summaries().length, 9);
+	} finally {
+		delete globalThis.__composerReferenceVscodeMock;
+		await loaded.dispose();
+	}
+});
+
+test("restoreFromContextBlock clears pending captures and rebuilds submittable references", async () => {
+	const loaded = await loadStore();
+	try {
+		installVscodeState();
+		const store = new loaded.module.ComposerReferenceStore(output());
+		store.captureFile(uri("/workspace/src/draft.ts"));
+		const contextBlock = [
+			`- file: ${JSON.stringify({
+				path: "/workspace/src/example.ts",
+				uri: "file:///workspace/src/example.ts",
+				displayPath: "src/example.ts",
+				marker: "@src/example.ts",
+			})}`,
+			`- file: ${JSON.stringify("/workspace/elsewhere/legacy.pdf")}`,
+			`- selection: ${JSON.stringify({
+				path: "/workspace/src/example.ts",
+				uri: "file:///workspace/src/example.ts",
+				displayPath: "src/example.ts",
+				marker: "@src/example.ts#1",
+				languageId: "typescript",
+				startLine: 1,
+				endLine: 1,
+				text: "const answer = 42;",
+			})}`,
+			`- diagnostics: ${JSON.stringify({ path: "src/example.ts", items: [] })}`,
+		].join("\n");
+
+		const { references, attachmentPaths } =
+			store.restoreFromContextBlock(contextBlock);
+		assert.deepEqual(
+			references.map((summary) => `${summary.kind}:${summary.marker}`),
+			["file:@src/example.ts", "selection:@src/example.ts#1"],
+		);
+		// Plain path lines are attachments, not references: they go back to the
+		// attachment store, and non-reference context lines are dropped.
+		assert.deepEqual(attachmentPaths, ["/workspace/elsewhere/legacy.pdf"]);
+		assert.equal(
+			store.summaries().some((summary) => summary.marker === "@src/draft.ts"),
+			false,
+		);
+		const selectionSummary = references[1];
+		assert.deepEqual(
+			{ startLine: selectionSummary.startLine, endLine: selectionSummary.endLine },
+			{ startLine: 1, endLine: 1 },
+		);
+
+		// Restored references must survive the submit-time resolve checks.
+		const text = `See @src/example.ts and @src/example.ts#1 now`;
+		const identities = references.map((summary) => ({
+			id: summary.id,
+			revision: summary.revision,
+			start: text.indexOf(summary.marker),
+			end: text.indexOf(summary.marker) + summary.marker.length,
+		}));
+		assert.equal(store.resolve(identities, text).length, 2);
 	} finally {
 		delete globalThis.__composerReferenceVscodeMock;
 		await loaded.dispose();

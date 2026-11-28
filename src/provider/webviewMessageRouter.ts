@@ -12,6 +12,7 @@ export interface WebviewMessageRouterOptions {
 	onAbort(): Promise<void>;
 	onNewSession(): Promise<void>;
 	onCloneSession(): Promise<void>;
+	onShareSession(): Promise<void>;
 	onListForkCandidates(): Promise<void>;
 	onForkSession(entryId: string): Promise<void>;
 	onSwitchSession(path: string): Promise<void>;
@@ -60,6 +61,9 @@ export class WebviewMessageRouter {
 				return;
 			case "cloneSession":
 				await this.runAction(message, () => this.options.onCloneSession());
+				return;
+			case "shareSession":
+				await this.runAction(message, () => this.options.onShareSession());
 				return;
 			case "listForkCandidates":
 				await this.runAction(message, () => this.options.onListForkCandidates());

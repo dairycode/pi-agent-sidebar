@@ -112,7 +112,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			}),
 		),
 		vscode.commands.registerCommand("piAgentSidebar.exportHtml", () =>
-			provider.exportSessionHtml().catch((error: unknown) => {
+			provider.shareSession().catch((error: unknown) => {
 				void vscode.window.showWarningMessage(
 					error instanceof Error ? error.message : String(error),
 				);

@@ -259,6 +259,67 @@ export function parseSelectionReferencePayload(
 		: undefined;
 }
 
+export type ParsedContextReference =
+	| { kind: "file"; payload: FileReferencePayload }
+	| { kind: "directory"; payload: FileReferencePayload }
+	| { kind: "selection"; payload: SelectionReferencePayload };
+
+export type ParsedContextLine =
+	| { type: "reference"; reference: ParsedContextReference }
+	| { type: "fileAttachment"; filePath: string };
+
+const CONTEXT_REFERENCE_LINE_PREFIXES = [
+	["- file: ", "file"],
+	["- directory: ", "directory"],
+	["- selection: ", "selection"],
+] as const;
+
+/**
+ * Reads one reference back out of a serialized `<pi-context>` line — the
+ * inverse of the lines promptBuilder builds. Lines that carry context but not
+ * a reference (diagnostics, symbols, garbage) fail payload validation and
+ * return undefined.
+ */
+export function parseContextReferenceLine(
+	line: string,
+): ParsedContextReference | undefined {
+	for (const [prefix, kind] of CONTEXT_REFERENCE_LINE_PREFIXES) {
+		if (!line.startsWith(prefix)) continue;
+		const serialized = line.slice(prefix.length);
+		if (kind === "selection") {
+			const payload = parseSelectionReferencePayload(serialized);
+			return payload ? { kind: "selection", payload } : undefined;
+		}
+		const payload = parseFileReferencePayload(serialized);
+		if (!payload) return undefined;
+		return kind === "directory"
+			? { kind: "directory", payload }
+			: { kind: "file", payload };
+	}
+	return undefined;
+}
+
+/**
+ * Classifies one serialized `<pi-context>` line for fork restore. A `- file:`
+ * line holds either a reference payload (a JSON object with a marker) or a
+ * plain file attachment (a JSON string path); only the latter becomes a
+ * fileAttachment, because attachments carry no marker in the text.
+ */
+export function parseContextLine(line: string): ParsedContextLine | undefined {
+	const reference = parseContextReferenceLine(line);
+	if (reference) return { type: "reference", reference };
+	if (!line.startsWith("- file: ")) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(line.slice("- file: ".length));
+		if (typeof parsed === "string" && parsed.length > 0) {
+			return { type: "fileAttachment", filePath: parsed };
+		}
+	} catch {
+		// Not JSON at all — not context this extension wrote.
+	}
+	return undefined;
+}
+
 function isJsonRecord(value: unknown): value is JsonRecord {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }

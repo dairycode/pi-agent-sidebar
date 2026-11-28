@@ -126,6 +126,7 @@ const elements = {
 	sessionMenuButton: element<HTMLButtonElement>("session-menu-button"),
 	sessionMenu: element<HTMLElement>("session-menu"),
 	cloneSessionButton: element<HTMLButtonElement>("clone-session-button"),
+	shareSessionButton: element<HTMLButtonElement>("share-session-button"),
 	forkSessionButton: element<HTMLButtonElement>("fork-session-button"),
 	historyButton: element<HTMLButtonElement>("history-button"),
 	newSessionButton: element<HTMLButtonElement>("new-session-button"),
@@ -731,6 +732,12 @@ elements.cloneSessionButton.addEventListener("click", () => {
 	if (ui.connection !== "ready") return;
 	runAction("cloneSession");
 });
+// Sharing only reads the session pi has on disk, so it may run while pi streams.
+elements.shareSessionButton.addEventListener("click", () => {
+	closeSessionMenu();
+	if (ui.connection !== "ready") return;
+	runAction("shareSession");
+});
 // The picker is a webview list, so the whole choice happens here and the host
 // only executes the entry id it is handed.
 elements.forkSessionButton.addEventListener("click", () => {
@@ -1113,7 +1120,8 @@ const hostMessageHandler = new HostMessageHandler({
 	},
 	onNotice: (message) => showToast(message.detail, message.kind),
 	onConnection: (message) => sessionController.applyConnection(message.phase, message.detail),
-	onSetComposerText: (text) => composerController.setText(text),
+	onSetComposerText: (message) =>
+		composerController.setText(message.text, message.references),
 });
 
 // Install the listener only after all message dependencies have been initialized.
@@ -1851,6 +1859,7 @@ function runAction(
 		| "abort"
 		| "newSession"
 		| "cloneSession"
+		| "shareSession"
 		| "listForkCandidates"
 		| "forkSession"
 		| "switchSession"

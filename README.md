@@ -48,8 +48,9 @@ open the file at that line
   the transcript, tinted by the current theme, with the source kept one click
   away; the library loads only when a diagram appears. A fence in your own message
   stays as source
-- **Commands** — rename the current session, export a session to HTML, start a
-new session, restart the runtime, and inspect logs from the command palette
+- **Commands** — rename the current session, share it as HTML (save, browser
+preview, or a configured share command), start a new session, restart the
+runtime, and inspect logs from the command palette
 - **Status bar** — shows the runtime phase and the active model
 - **Native dialogs** — pi extension prompts and trusted-domain confirmation are
 surfaced with native VS Code UI

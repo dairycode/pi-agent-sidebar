@@ -2,7 +2,7 @@
   "name": "pi-sidebar",
   "displayName": "Pi Agent Sidebar",
   "description": "A focused pi coding-agent workspace in the VS Code auxiliary sidebar.",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "publisher": "dairycode",
   "license": "MIT",
   "author": "Liu Ze",
@@ -72,8 +72,8 @@
       },
       {
         "command": "piAgentSidebar.exportHtml",
-        "title": "Pi Agent: Export Session to HTML",
-        "icon": "$(export)"
+        "title": "Pi Agent: Share Session…",
+        "icon": "$(share)"
       },
       {
         "command": "piAgentSidebar.explainSelection",
@@ -205,6 +205,11 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically retry transient provider errors (overloaded, rate limit, 5xx, and interrupted streams)."
+        },
+        "piAgentSidebar.shareCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Optional shell command run by Share Session to hand the exported HTML file to your own channel. {file} expands to the quoted export path."
         }
       }
     },

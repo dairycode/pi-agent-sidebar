@@ -42,3 +42,17 @@ Concretely:
 
 When in doubt, prefer transparently forwarding pi's own output over recreating
 it in the client.
+
+## Version bumps
+
+A version change is never just `package.json`. Bump all three places in the
+same commit:
+
+1. `package.json` — the `version` field.
+2. `package-lock.json` — the two top-level records (root and `packages[""]`).
+   Leave the `1.0.x` matches inside dependency blocks (e.g. `cose-base`) alone.
+3. `CHANGELOG.md` — a new `## <version>` section at the top, describing the
+   user-visible changes in the style of the existing entries.
+
+There is no release automation to update: CI has no version checks and the
+repo does not use version tags.

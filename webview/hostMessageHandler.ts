@@ -16,7 +16,9 @@ export interface HostMessageHandlerOptions {
 	onComposerReferences(message: Extract<HostToWebviewMessage, { type: "composerReferences" }>): void;
 	onNotice(message: Extract<HostToWebviewMessage, { type: "notice" }>): void;
 	onConnection(message: Extract<HostToWebviewMessage, { type: "connection" }>): void;
-	onSetComposerText(text: string): void;
+	onSetComposerText(
+		message: Extract<HostToWebviewMessage, { type: "setComposerText" }>,
+	): void;
 }
 
 /** Dispatches validated Host messages without knowing the Webview's state model. */
@@ -68,7 +70,7 @@ export class HostMessageHandler {
 				this.options.onConnection(message);
 				return;
 			case "setComposerText":
-				this.options.onSetComposerText(message.text);
+				this.options.onSetComposerText(message);
 				return;
 			default:
 				assertNever(message);

@@ -1,4 +1,6 @@
-import { stat } from "node:fs/promises";
+import { exec } from "node:child_process";
+import { copyFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import * as vscode from "vscode";
 import { AsyncQueue } from "./asyncQueue.js";
@@ -24,6 +26,12 @@ import {
 import { PiRpcClient } from "../rpc/piRpcClient.js";
 import { buildPrompt } from "../services/promptBuilder.js";
 import {
+	restoreSkillCommand,
+	singleLine,
+	splitInjectedContext,
+	stripPlaceholderPrompt,
+} from "../services/forkPromptRestore.js";
+import {
 	parseCommandsResponse,
 	parseForkMessagesResponse,
 	parseMessagesWindow,
@@ -32,6 +40,7 @@ import {
 	parsePiStats,
 	parseSessionChangeResult,
 	parseThinkingLevelsResponse,
+	parseUserMessageImages,
 	validateRpcEvent,
 } from "../rpc/rpcValidation.js";
 import {
@@ -44,6 +53,7 @@ import {
 	parseWebviewMessage,
 	type HostToWebviewMessage,
 	type JsonRecord,
+	type PastedImage,
 	type PiModel,
 	type PiState,
 	type PiStats,
@@ -69,6 +79,9 @@ import {
 } from "./sessionMutation.js";
 
 const VIEW_TYPE = "piAgentSidebar.chatView";
+
+/** Destinations offered by the share flow for pi's exported HTML file. */
+type ShareDestination = "saveFile" | "openInBrowser" | "runShareCommand";
 
 /**
  * How many of the newest messages a snapshot carries.
@@ -227,6 +240,7 @@ export class PiViewProvider
 				this.assertNoSessionMutationPending();
 				await this.cloneSession();
 			},
+			onShareSession: () => this.shareSession(),
 			onListForkCandidates: () => this.sendForkCandidates(),
 			onForkSession: async (entryId) => {
 				this.assertNoSessionMutationPending();
@@ -449,29 +463,194 @@ export class PiViewProvider
 		});
 	}
 
-	public async exportSessionHtml(): Promise<void> {
+	/**
+	 * Shares the current session through pi's `export_html` output. The extension
+	 * only routes the file pi produced — save it, preview it in a browser, or
+	 * hand it to the user's own pipeline via `piAgentSidebar.shareCommand`.
+	 */
+	public async shareSession(): Promise<void> {
+		const shareCommand = this.configuredShareCommand();
+		const picked = await vscode.window.showQuickPick(
+			this.shareDestinations(shareCommand),
+			{
+				title: "Share Session",
+				placeHolder:
+					"The exported HTML contains the whole conversation, including code and tool output.",
+			},
+		);
+		if (!picked) return;
 		const client = await this.ensureClient();
-		const result = (await client.request({ type: "export_html" })) as
-			| { path?: unknown }
-			| undefined;
-		const exportedPath =
-			result && typeof result.path === "string" ? result.path : undefined;
-		if (!exportedPath) {
-			void vscode.window.showWarningMessage(
-				"Pi did not return an exported file path.",
-			);
+		if (picked.shareDestination === "saveFile") {
+			await this.shareSessionAsFile(client);
 			return;
 		}
-		const choice = await vscode.window.showInformationMessage(
-			`Exported session to ${exportedPath}`,
-			"Open",
+		const exportedPath = await this.exportSessionHtmlToFile(
+			client,
+			this.temporaryExportPath(),
 		);
-		if (choice === "Open") {
-			const document = await vscode.workspace.openTextDocument(
+		if (picked.shareDestination === "openInBrowser") {
+			await vscode.env.openExternal(vscode.Uri.file(exportedPath));
+			return;
+		}
+		await this.runConfiguredShareCommand(shareCommand, exportedPath);
+	}
+
+	private shareDestinations(
+		shareCommand: string,
+	): Array<vscode.QuickPickItem & { shareDestination: ShareDestination }> {
+		const destinations: Array<
+			vscode.QuickPickItem & { shareDestination: ShareDestination }
+		> = [
+			{
+				shareDestination: "saveFile",
+				label: "$(save) Save as HTML File…",
+				detail: "Choose where to keep the exported conversation.",
+			},
+			{
+				shareDestination: "openInBrowser",
+				label: "$(browser) Open in Browser",
+				detail: "Export to a temporary file and open it in the default browser.",
+			},
+		];
+		if (shareCommand) {
+			destinations.push({
+				shareDestination: "runShareCommand",
+				label: "$(run) Run Share Command",
+				detail: shareCommand,
+			});
+		}
+		return destinations;
+	}
+
+	private async shareSessionAsFile(client: PiRpcClient): Promise<void> {
+		const target = await vscode.window.showSaveDialog({
+			title: "Export Session to HTML",
+			defaultUri: this.shareExportDefaultUri(),
+			filters: { HTML: ["html"] },
+		});
+		if (!target) return;
+		const exportedPath = await this.exportSessionHtmlToFile(
+			client,
+			target.fsPath,
+		);
+		const choice = await vscode.window.showInformationMessage(
+			`Session exported to ${exportedPath}`,
+			"Reveal File",
+			"Open in Browser",
+		);
+		if (choice === "Reveal File") await this.revealExportedFile(exportedPath);
+		else if (choice === "Open in Browser")
+			await vscode.env.openExternal(vscode.Uri.file(exportedPath));
+	}
+
+	/**
+	 * Exports through pi's `export_html`, preferring its `outputPath` so the file
+	 * lands where the share flow needs it. Builds without that parameter reject
+	 * the request; those get pi's default export location and a copy to the
+	 * requested path (copy + delete, not rename, because tmpdir and the target
+	 * may sit on different volumes).
+	 */
+	private async exportSessionHtmlToFile(
+		client: PiRpcClient,
+		requestedPath: string,
+	): Promise<string> {
+		let exportedPath: string | undefined;
+		try {
+			exportedPath = readExportedFilePath(
+				await client.request({ type: "export_html", outputPath: requestedPath }),
+			);
+		} catch {
+			// Builds without outputPath support reject the request; fall through to
+			// the plain export below.
+		}
+		if (exportedPath) return exportedPath;
+		const fallbackPath = readExportedFilePath(
+			await client.request({ type: "export_html" }),
+		);
+		if (!fallbackPath) {
+			throw new Error("Pi did not return an exported file path.");
+		}
+		if (fallbackPath !== requestedPath) {
+			await copyFile(fallbackPath, requestedPath);
+			await rm(fallbackPath, { force: true });
+		}
+		return requestedPath;
+	}
+
+	/**
+	 * `revealInOS` is a local-window command; in remote workspaces the file lives
+	 * on the remote host, so failing over to copying the path keeps the action
+	 * useful instead of surfacing an opaque command error.
+	 */
+	private async revealExportedFile(exportedPath: string): Promise<void> {
+		try {
+			await vscode.commands.executeCommand(
+				"revealInOS",
 				vscode.Uri.file(exportedPath),
 			);
-			await vscode.window.showTextDocument(document, { preview: true });
+		} catch {
+			await vscode.env.clipboard.writeText(exportedPath);
+			void vscode.window.showInformationMessage(
+				`Revealing files is unavailable in this window; path copied: ${exportedPath}`,
+			);
 		}
+	}
+
+	/**
+	 * The command comes from the user's own settings, so the extension stays out
+	 * of accounts and uploads: it only hands the exported file to whatever
+	 * pipeline the user configured.
+	 */
+	private runConfiguredShareCommand(
+		shareCommand: string,
+		exportedPath: string,
+	): Promise<void> {
+		return new Promise((resolve, reject) => {
+			exec(
+				renderedShareCommand(shareCommand, exportedPath),
+				{ timeout: 120_000 },
+				(error, stdout, stderr) => {
+					if (!error) {
+						resolve();
+						return;
+					}
+					const detail = `${stderr}\n${stdout}`.trim().slice(-500);
+					reject(
+						new Error(`Share command failed: ${detail || error.message}`),
+					);
+				},
+			);
+		});
+	}
+
+	private configuredShareCommand(): string {
+		const value = vscode.workspace
+			.getConfiguration("piAgentSidebar")
+			.get<string>("shareCommand");
+		return typeof value === "string" ? value.trim() : "";
+	}
+
+	private exportFileStem(): string {
+		const raw =
+			typeof this.state.sessionName === "string"
+				? this.state.sessionName
+				: "";
+		const sanitized = raw
+			.trim()
+			.replace(/[^\w.-]+/gu, "-")
+			.replace(/^[-.]+|[-.]+$/gu, "");
+		return sanitized || "pi-session";
+	}
+
+	private temporaryExportPath(): string {
+		return path.join(tmpdir(), `${this.exportFileStem()}-${Date.now()}.html`);
+	}
+
+	private shareExportDefaultUri(): vscode.Uri | undefined {
+		const folder = vscode.workspace.workspaceFolders?.[0];
+		return folder
+			? vscode.Uri.joinPath(folder.uri, `${this.exportFileStem()}.html`)
+			: undefined;
 	}
 
 	public async renameSession(): Promise<void> {
@@ -902,6 +1081,13 @@ export class PiViewProvider
 					"That prompt is no longer part of the active session branch.",
 				);
 			}
+			// A fork rewinds to *before* the chosen message, so the message — and
+			// the image attachments inside its entry — are gone from the session
+			// once the fork RPC returns. Fetch them while the message is still in
+			// the active branch. Best-effort: an older pi without `get_entries`
+			// must not lose the whole fork restore over images.
+			const images = await this.fetchForkImages(forkClient, entryId);
+			this.assertSessionMutationContext(forkClient, generation);
 			const previous = this.sessionIdentity(
 				parsePiState(await forkClient.request({ type: "get_state" })),
 			);
@@ -924,9 +1110,75 @@ export class PiViewProvider
 			await this.refreshSnapshot();
 			await this.sendSessionList();
 			if (typeof result.text === "string") {
-				await this.post({ type: "setComposerText", text: result.text });
+				// pi returns the model-facing prompt it forked from, which carries the
+				// `<pi-context>` block this extension injected when sending. Split it
+				// back off: the composer takes the reader's own input, the serialized
+				// payloads rebuild the references so their markers stay live, and the
+				// context lines rebuild the plain file attachments. Images were
+				// fetched from the entry before the fork (see above).
+				const { contextBlock, userText } = splitInjectedContext(result.text);
+				const { references, attachmentPaths } =
+					this.composerReferenceStore.restoreFromContextBlock(contextBlock);
+				// Forking replaces the whole draft, attachments included. The stored
+				// attachment data can be stale (files deleted, oversized images sent
+				// by other pi clients), so a failure here degrades to fewer chips
+				// instead of also losing the restored text and references.
+				try {
+					await this.attachmentStore.clear();
+					await this.attachmentStore.restoreFromPaths(attachmentPaths);
+					if (images.length > 0) {
+						await this.attachmentStore.storePastedImages(images);
+					}
+					await this.syncAttachments();
+				} catch (error: unknown) {
+					this.output.appendLine(
+						`[attachments] fork attachment restore failed: ${toErrorMessage(error)}`,
+					);
+				}
+				await this.post({
+					type: "setComposerText",
+					text: stripPlaceholderPrompt(
+						restoreSkillCommand(userText),
+						references.length > 0 ||
+							attachmentPaths.length > 0 ||
+							images.length > 0,
+					),
+					references,
+				});
 			}
 		});
+	}
+
+	/**
+	 * A fork rewinds to *before* the chosen message (pi points the forked
+	 * branch's leaf at the entry's parent), so once the fork RPC returns the
+	 * message is no longer in the session and `get_entries` cannot see it. Its
+	 * image attachments ride in the entry's content blocks, so they must be
+	 * fetched with `get_entries` before forking, keyed by the entry id. An older
+	 * pi without that RPC degrades to no image restore instead of failing the
+	 * fork.
+	 */
+	private async fetchForkImages(
+		client: PiRpcClient,
+		entryId: string,
+	): Promise<PastedImage[]> {
+		let images: Array<{ mimeType: string; data: string }>;
+		try {
+			images = parseUserMessageImages(
+				await client.request({ type: "get_entries" }),
+				entryId,
+			);
+		} catch (error: unknown) {
+			this.output.appendLine(
+				`[attachments] could not fetch forked images: ${toErrorMessage(error)}`,
+			);
+			return [];
+		}
+		return images.map((image, index) => ({
+			name: `forked-image-${index + 1}`,
+			mimeType: image.mimeType,
+			data: image.data,
+		}));
 	}
 
 	/**
@@ -1742,23 +1994,6 @@ export class PiViewProvider
 	}
 }
 
-/**
- * Collapses a prompt to one line for a QuickPick row.
- *
- * A forked prompt can be long and multi-line; the picker needs a single
- * readable line. The text is only used for display — the fork itself always
- * travels with pi's `entryId`.
- */
-function singleLine(text: string, maxLength = 300): string {
-	const collapsed = text
-		.replace(/^<pi-context>[\s\S]*?<\/pi-context>\s*/u, "")
-		.replace(/\s+/gu, " ")
-		.trim();
-	return collapsed.length > maxLength
-		? `${collapsed.slice(0, maxLength - 1)}\u2026`
-		: collapsed;
-}
-
 async function fileExists(filePath: string): Promise<boolean> {
 	try {
 		await stat(filePath);
@@ -1770,4 +2005,35 @@ async function fileExists(filePath: string): Promise<boolean> {
 
 function toErrorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function readExportedFilePath(result: unknown): string | undefined {
+	if (!result || typeof result !== "object") return undefined;
+	const exportedPath = (result as { path?: unknown }).path;
+	return typeof exportedPath === "string" && exportedPath.length > 0
+		? exportedPath
+		: undefined;
+}
+
+/**
+ * `{file}` becomes the exported path, quoted for the user's own shell: POSIX
+ * uses single quotes (nothing inside them expands), Windows uses double quotes
+ * and refuses paths that would break the quoting.
+ */
+function renderedShareCommand(
+	shareCommand: string,
+	exportedPath: string,
+): string {
+	let quotedPath: string;
+	if (process.platform === "win32") {
+		if (exportedPath.includes('"')) {
+			throw new Error(
+				`Cannot pass a path containing a double quote to the share command: ${exportedPath}`,
+			);
+		}
+		quotedPath = `"${exportedPath}"`;
+	} else {
+		quotedPath = `'${exportedPath.replaceAll("'", `'\\''`)}'`;
+	}
+	return shareCommand.replaceAll("{file}", quotedPath);
 }

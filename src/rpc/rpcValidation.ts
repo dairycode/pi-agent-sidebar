@@ -258,6 +258,50 @@ export function parseForkMessagesResponse(value: unknown): ForkCandidate[] {
 	return candidates;
 }
 
+/**
+ * Extracts the images attached to one user message from a `get_entries`
+ * response. Fork candidates and the fork result carry text only, so restoring
+ * a forked message's image attachments needs this second, public RPC keyed by
+ * the entry id the fork started from. Damaged or unknown blocks are skipped:
+ * the restore is best-effort and must not fail the fork.
+ */
+export function parseUserMessageImages(
+	value: unknown,
+	entryId: string,
+): Array<{ mimeType: string; data: string }> {
+	const response = record(value, "entries response");
+	const images: Array<{ mimeType: string; data: string }> = [];
+	for (const [index, item] of array(
+		response.entries,
+		"entries.entries",
+		MAX_MESSAGES,
+	).entries()) {
+		const entry = record(item, `entries.entries[${index}]`);
+		if (entry.id !== entryId) continue;
+		const message = record(entry.message, `entries.entries[${index}].message`);
+		if (message.role !== "user") break;
+		if (!Array.isArray(message.content)) break;
+		for (const block of message.content) {
+			if (!block || typeof block !== "object" || Array.isArray(block)) {
+				continue;
+			}
+			if (block.type !== "image") continue;
+			if (
+				typeof block.mimeType !== "string" ||
+				block.mimeType.length === 0 ||
+				typeof block.data !== "string" ||
+				block.data.length === 0 ||
+				block.data.length > MAX_IMAGE_DATA_LENGTH
+			) {
+				continue;
+			}
+			images.push({ mimeType: block.mimeType, data: block.data });
+		}
+		break;
+	}
+	return images;
+}
+
 export function validateRpcEvent(event: JsonRecord): JsonRecord {
 	const type = optionalString(event.type, "event.type", 128);
 	if (!type) throw new ProtocolValidationError("Pi event is missing a type.");

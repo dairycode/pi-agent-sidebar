@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0
+
+- Add session sharing on top of pi's `export_html` output: save the exported
+  HTML anywhere, open it in a browser from a temporary file, or hand it to your
+  own pipeline through the new `piAgentSidebar.shareCommand` setting (`{file}`
+  expands to the quoted export path).
+- Put sharing in the webview session menu as "Share this session" and rename
+  the palette command to "Share Session…" while keeping its command ID, so
+  existing keybindings keep working. Exports fall back to pi builds without
+  `outputPath` support, and reveal failures on remote windows copy the path
+  instead.
+- Restore the full composer when forking from an earlier prompt: the
+  `<pi-context>` block pi returns is split back apart, so references come back
+  as live chips, plain file attachments re-attach, and the message's image
+  attachments are fetched before the fork rewinds the branch. Anything missing
+  degrades to fewer chips instead of failing the restore.
+
 ## 1.0.3
 
 - Smoothly scroll to the latest message after sending and keep following through

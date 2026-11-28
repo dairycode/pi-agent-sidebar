@@ -6,9 +6,11 @@ import {
 	formatFileReferenceMarker,
 	formatSelectionReferenceMarker,
 	nearestOffset,
+	parseContextLine,
 	selectedLineRange,
 	uniqueComposerReferenceMarker,
 	type FileReferencePayload,
+	type ParsedContextReference,
 	type SelectionReferencePayload,
 } from "../../shared/composerReferences.js";
 import {
@@ -209,6 +211,85 @@ export class ComposerReferenceStore {
 
 	public captureDirectory(uri: vscode.Uri): string {
 		return this.captureResource(uri, "directory");
+	}
+
+	/**
+	 * Re-creates references from the `<pi-context>` block this extension
+	 * serialized into a forked prompt. Forking replaces the whole composer, so
+	 * pending references are cleared first. Selections rebuild from the payload
+	 * alone: the document may have moved on or be closed, so caret-anchored
+	 * fields are best-effort until a fresh capture refreshes them.
+	 *
+	 * Plain file attachments travel as bare path strings in the same block; they
+	 * belong to the attachment store, so they are returned to the caller instead
+	 * of being restored here.
+	 */
+	public restoreFromContextBlock(contextBlock: string): {
+		references: ComposerReference[];
+		attachmentPaths: string[];
+	} {
+		this.clear();
+		const references: ComposerReference[] = [];
+		const attachmentPaths: string[] = [];
+		for (const line of contextBlock.split("\n")) {
+			if (this.references.size >= MAX_COMPOSER_REFERENCE_COUNT) break;
+			const parsed = parseContextLine(line);
+			if (!parsed) continue;
+			if (parsed.type === "fileAttachment") {
+				attachmentPaths.push(parsed.filePath);
+				continue;
+			}
+			const summary = this.restoreParsedReference(parsed.reference);
+			if (summary) references.push(summary);
+		}
+		return { references, attachmentPaths };
+	}
+
+	private restoreParsedReference(
+		parsed: ParsedContextReference,
+	): ComposerReference | undefined {
+		const { kind, payload } = parsed;
+		const id = randomUUID();
+		const uri = vscode.Uri.parse(payload.uri ?? payload.path);
+		// The serialized marker was unique in the original prompt and returns
+		// unchanged inside the restored text, so no uniqueness rewrite is needed.
+		const base = {
+			id,
+			revision: 0,
+			marker: payload.marker,
+			displayPath: payload.displayPath,
+		};
+		if (kind === "selection") {
+			this.references.set(id, {
+				summary: {
+					kind: "selection",
+					...base,
+					startLine: payload.startLine,
+					endLine: payload.endLine,
+				},
+				payload,
+				uri,
+				selection: new vscode.Selection(
+					payload.startLine - 1,
+					0,
+					payload.endLine - 1,
+					0,
+				),
+				startOffset: 0,
+				key: `restored-selection:${id}`,
+				byteLength: Buffer.byteLength(payload.text, "utf8"),
+				diagnostics: [],
+			});
+		} else {
+			const key = `${kind}:${uri.toString()}`;
+			this.references.set(
+				id,
+				kind === "directory"
+					? { summary: { kind: "directory", ...base }, payload, uri, key }
+					: { summary: { kind: "file", ...base }, payload, uri, key },
+			);
+		}
+		return this.references.get(id)?.summary;
 	}
 
 	private captureResource(uri: vscode.Uri, kind: "file" | "directory"): string {

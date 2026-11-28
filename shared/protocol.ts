@@ -285,7 +285,12 @@ export type HostToWebviewMessage =
 	 * sidebar down with them.
 	 */
 	| { type: "notice"; kind: "info" | "error"; detail: string }
-	| { type: "setComposerText"; text: string };
+	| {
+			type: "setComposerText";
+			text: string;
+			/** Fork restore: references whose markers already sit in `text`. */
+			references?: ComposerReference[];
+	  };
 
 /**
  * How a submitted prompt is delivered relative to a turn pi is already running.
@@ -316,6 +321,8 @@ export type WebviewToHostMessage =
 	| { type: "abort"; actionId: string }
 	| { type: "newSession"; actionId: string }
 	| { type: "cloneSession"; actionId: string }
+	/** Opens the share flow (save as file, browser preview, or the configured share command). */
+	| { type: "shareSession"; actionId: string }
 	/**
 	 * Asks the host for the prompts this session can fork from.
 	 *
@@ -382,6 +389,7 @@ export const WEBVIEW_REQUEST_TYPES = [
 	"abort",
 	"newSession",
 	"cloneSession",
+	"shareSession",
 	"listForkCandidates",
 	"forkSession",
 	"switchSession",

@@ -44,6 +44,20 @@ export interface BuiltPrompt {
 	images: Array<{ type: "image"; data: string; mimeType: string }>;
 }
 
+/**
+ * Surrogate sentences the composer sends when a prompt carries only
+ * attachments/references and no reader text. Exported so fork restore can
+ * recognize them and put the reader's actual (empty) input back instead of
+ * the surrogate sentence.
+ */
+export const PLACEHOLDER_PROMPTS = {
+	file: "Inspect the attached file.",
+	referencedFile: "Inspect the referenced file.",
+	referencedDirectory: "Inspect the referenced directory.",
+	selection: "Inspect the selected code.",
+	image: "Inspect the attached image.",
+} as const;
+
 export async function buildPrompt(
 	text: string,
 	attachments: ResolvedAttachment[],
@@ -130,14 +144,14 @@ export async function buildPrompt(
 	// carries the full file and selection data.
 	let promptText = text;
 	if (!promptText.trim()) {
-		if (files.length > 0) promptText = "Inspect the attached file.";
+		if (files.length > 0) promptText = PLACEHOLDER_PROMPTS.file;
 		else if (fileReferences.length > 0)
-			promptText = "Inspect the referenced file.";
+			promptText = PLACEHOLDER_PROMPTS.referencedFile;
 		else if (directoryReferences.length > 0)
-			promptText = "Inspect the referenced directory.";
+			promptText = PLACEHOLDER_PROMPTS.referencedDirectory;
 		else if (selectionReferences.length > 0)
-			promptText = "Inspect the selected code.";
-		else if (images.length > 0) promptText = "Inspect the attached image.";
+			promptText = PLACEHOLDER_PROMPTS.selection;
+		else if (images.length > 0) promptText = PLACEHOLDER_PROMPTS.image;
 	}
 	const message = `${contextBlock}${promptText}`;
 	if (message.length > MAX_MESSAGE_LENGTH)

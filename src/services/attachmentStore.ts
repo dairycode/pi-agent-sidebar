@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
 	MAX_ATTACHMENT_COUNT,
@@ -292,6 +292,31 @@ export class AttachmentStore {
 		await Promise.all(
 			removed.map((attachment) => this.removeTemporaryFile(attachment)),
 		);
+	}
+
+	/**
+	 * Re-attaches the plain file attachments a forked message carried as context
+	 * lines. Missing files are skipped rather than failing the fork: the composer
+	 * still restores, just without the files that no longer exist.
+	 */
+	public async restoreFromPaths(paths: string[]): Promise<AttachmentRef[]> {
+		const selected: SelectedAttachment[] = [];
+		for (const filePath of paths) {
+			try {
+				const stats = await stat(filePath);
+				if (!stats.isFile()) continue;
+			} catch {
+				continue;
+			}
+			selected.push({
+				filePath,
+				label: path.basename(filePath),
+				kind: "file",
+				mimeType: imageMimeTypeFromPath(filePath),
+			});
+		}
+		if (selected.length === 0) return this.list();
+		return this.registerSelected(selected);
 	}
 
 	public async clear(): Promise<void> {

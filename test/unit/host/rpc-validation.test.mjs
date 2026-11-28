@@ -511,3 +511,80 @@ test("command validation rejects malformed envelopes and oversized fields", asyn
 		await loaded.dispose();
 	}
 });
+
+test("parseUserMessageImages extracts image blocks for the requested entry only", async () => {
+	const loaded = await loadValidation();
+	try {
+		const entries = [
+			{
+				type: "message",
+				id: "entry-1",
+				message: {
+					role: "user",
+					content: [
+						{ type: "text", text: "with image" },
+						{ type: "image", data: "aGk=", mimeType: "image/png" },
+					],
+				},
+			},
+			{
+				type: "message",
+				id: "entry-2",
+				message: {
+					role: "user",
+					content: [{ type: "image", data: "eA==", mimeType: "image/jpeg" }],
+				},
+			},
+		];
+		assert.deepEqual(loaded.module.parseUserMessageImages({ entries }, "entry-1"), [
+			{ data: "aGk=", mimeType: "image/png" },
+		]);
+		// A non-user message with the requested id yields nothing; damaged blocks
+		// are skipped instead of failing the fork.
+		assert.deepEqual(
+			loaded.module.parseUserMessageImages(
+				{
+					entries: [
+						{
+							type: "message",
+							id: "entry-1",
+							message: {
+								role: "assistant",
+								content: [{ type: "image", data: "eA==", mimeType: "image/png" }],
+							},
+						},
+					],
+				},
+				"entry-1",
+			),
+			[],
+		);
+		assert.deepEqual(
+			loaded.module.parseUserMessageImages(
+				{
+					entries: [
+						{
+							type: "message",
+							id: "entry-1",
+							message: {
+								role: "user",
+								content: [
+									{ type: "image", data: "", mimeType: "image/png" },
+									{ type: "text", text: "no images" },
+								],
+							},
+						},
+					],
+				},
+				"entry-1",
+			),
+			[],
+		);
+		assert.deepEqual(
+			loaded.module.parseUserMessageImages({ entries: [] }, "entry-1"),
+			[],
+		);
+	} finally {
+		await loaded.dispose();
+	}
+});

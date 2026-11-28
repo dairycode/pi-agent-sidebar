@@ -9,6 +9,7 @@ import type {
 	WebviewToHostMessage,
 } from "../../shared/protocol.js";
 import {
+	attachReferenceSpans,
 	insertManagedReference,
 	isManagedReferenceValid,
 	parsePersistedReferences,
@@ -218,14 +219,20 @@ export class ComposerController {
 		return changed;
 	}
 
-	public setText(text: string): void {
-		const references = this.activeReferences.map(
-			({ start: _start, end: _end, ...reference }) => reference,
-		);
+	public setText(text: string, references?: readonly ComposerReference[]): void {
+		const reflowed = references
+			? undefined
+			: this.activeReferences.map(
+					({ start: _start, end: _end, ...reference }) => reference,
+				);
 		this.reconcilePendingEdits(this.options.editor.value, text);
-		this.activeReferences = [];
+		this.activeReferences = references
+			? // Fork restore: the markers already sit in `text`; locate their spans
+				// instead of inserting, and drop markers the text no longer carries.
+				attachReferenceSpans(text, references)
+			: [];
 		this.writeDraft(text, text.length);
-		this.applyIncoming(references);
+		if (reflowed) this.applyIncoming(reflowed);
 		this.options.editor.focus();
 	}
 

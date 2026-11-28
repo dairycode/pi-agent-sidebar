@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { loadBundledModule } from "../../helpers/load-bundled-module.mjs";
@@ -117,6 +117,27 @@ test("provider directories are isolated during cleanup", async () => {
 		await assert.rejects(access(firstPath));
 		await access(secondPath);
 		await second.dispose();
+	} finally {
+		await loaded.dispose();
+	}
+});
+
+test("restoreFromPaths re-attaches existing files and skips missing ones", async () => {
+	const loaded = await loadAttachmentStore();
+	try {
+		const storage = path.join(loaded.temporaryDirectory, "storage");
+		const store = new loaded.module.AttachmentStore(storage);
+		const existing = path.join(loaded.temporaryDirectory, "kept.txt");
+		await writeFile(existing, "hello");
+		const missing = path.join(loaded.temporaryDirectory, "gone.txt");
+
+		const summaries = await store.restoreFromPaths([existing, missing]);
+		assert.equal(summaries.length, 1);
+		assert.equal(summaries[0].kind, "file");
+		assert.equal(summaries[0].label, "kept.txt");
+		const resolved = store.resolve([summaries[0].id])[0];
+		assert.equal(resolved.filePath, existing);
+		await store.dispose();
 	} finally {
 		await loaded.dispose();
 	}

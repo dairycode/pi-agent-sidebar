@@ -12,7 +12,7 @@ test("host handler forwards every protocol variant exactly once", async (t) => {
  for (const type of types) {
   const message = { type, event: { type: "agent_start" }, text: "draft", cancelled: true };
   handler.handle(message);
-  assert.deepEqual(calls.pop(), [type, type === "rpcEvent" ? message.event : type === "setComposerText" ? message.text : message]);
+  assert.deepEqual(calls.pop(), [type, type === "rpcEvent" ? message.event : message]);
   assert.equal(calls.length, 0);
  }
 });
